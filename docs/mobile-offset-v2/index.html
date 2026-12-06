@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mobile Offset V2 | Simulation</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111827;color:#f3f4f6;font:16px system-ui,sans-serif}main{max-width:480px;margin:0 auto;padding:24px}section{background:#1f2937;border:1px solid #374151;border-radius:18px;padding:20px;margin:16px 0}h1{font-size:25px;margin:0}h2{font-size:18px}p{line-height:1.5;color:#cbd5e1}small{color:#fbbf24}svg{width:100%;max-height:260px}input{width:100%;accent-color:#60a5fa}button{background:#374151;color:white;border:1px solid #64748b;border-radius:10px;padding:12px 16px;cursor:pointer}output{display:block;text-align:center;font-size:24px;font-weight:bold;margin:15px}footer{font-size:13px;color:#cbd5e1}
+</style></head>
+<body><main><h1>Mobile Offset V2</h1><p>Honda Accord Hybrid 2019 • comma 4</p><small>OFFLINE SIMULATION ONLY — NOT CONNECTED TO A VEHICLE</small>
+<section><h2>Lane position preview</h2><svg viewBox="0 0 300 220" role="img" aria-label="Illustration of a car within a lane"><rect x="30" y="0" width="240" height="220" rx="10" fill="#414751"/><path d="M45 0 V220 M255 0 V220" stroke="white" stroke-width="3"/><path d="M150 0 V220" stroke="#aaa" stroke-dasharray="8 8"/><g id="car" transform="translate(150 110)"><rect x="-34" y="-60" width="68" height="120" rx="18" fill="#cbd5e1"/><rect x="-26" y="-35" width="52" height="22" rx="5" fill="#334155"/><rect x="-26" y="22" width="52" height="18" rx="5" fill="#334155"/></g></svg>
+<label for="offset">Illustration position (arbitrary units)</label><output id="readout" for="offset">Center</output><input id="offset" type="range" min="-20" max="20" value="0" step="1"><p>Left · Center · Right</p><button id="reset" type="button">Reset preview</button></section>
+<footer>This page changes the illustration only. It does not save or transmit camera calibration, vehicle parameters, steering commands, or firmware settings. No network access, device API, or vehicle integration.</footer></main>
+<script>
+const slider=document.getElementById('offset'),car=document.getElementById('car'),readout=document.getElementById('readout');
+function render(){const n=Number(slider.value);car.setAttribute('transform','translate('+(150+n)+' 110)');readout.textContent=n===0?'Center':n<0?'Left preview':'Right preview';}
+slider.addEventListener('input',render);document.getElementById('reset').addEventListener('click',()=>{slider.value='0';render()});render();
+</script></body></html>
