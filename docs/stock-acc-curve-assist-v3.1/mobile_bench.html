@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>V3.1 Stock ACC — parked bench</title>
+<style>body{font:16px system-ui;background:#111827;color:#f8fafc;margin:0}main{max-width:620px;margin:auto;padding:20px}section{background:#1e293b;border:1px solid #64748b;border-radius:12px;padding:16px;margin:16px 0}label{display:block;margin-top:12px}input,textarea,select,button{font:inherit;box-sizing:border-box;color:#fff;background:#334155;border:1px solid #94a3b8;border-radius:8px;padding:10px;max-width:100%}textarea,input[type=text],select{width:100%}button{margin:10px 0;min-height:44px}button:disabled{opacity:.5}p,pre{overflow-wrap:anywhere;white-space:pre-wrap}strong{color:#fbbf24}</style></head>
+<body><main><h1>Stock ACC Curve Assist V3.1</h1><strong>Parked bench only • ไม่ใช่ระบบนำทางหรือแจ้งเตือนจริง</strong>
+<section><h2>1. ส่งปลายทางจากมือถือ (ไฟล์ทดสอบ)</h2><label for="link">Google Maps: Share → Copy link</label><textarea id="link" maxlength="2048" rows="3"></textarea><label for="label">ชื่อปลายทางที่ผู้ใช้ตรวจสอบเอง</label><input id="label" type="text" maxlength="120"><button id="prepare">ตรวจสอบรูปแบบและเตรียมไฟล์</button><p id="status" role="status"></p><textarea id="json" readonly rows="5" aria-label="Destination JSON"></textarea><button id="download" disabled>บันทึก destination-v31.json</button><p>ลิงก์สั้นไม่ถูกเปิดหรือ resolve; ไม่มีการยืนยันพิกัดหรือเส้นทาง ไม่มีการส่งผ่านเครือข่ายอัตโนมัติ</p></section>
+<section><h2>2. รับไฟล์บนเครื่องทดสอบ</h2><label for="incoming">เลือก destination-v31.json ที่ได้รับ</label><input id="incoming" type="file" accept=".json,application/json"><p id="received" role="status">ยังไม่ได้รับไฟล์</p></section>
+<section><h2>3. Curve Alert fixture</h2><label for="road">สถานการณ์จำลอง</label><select id="road"><option value="unknown">ไม่ทราบ</option><option value="straight">ทางตรง</option><option value="curve">โค้งข้างหน้า</option></select><label for="quality">คุณภาพข้อมูลจำลอง</label><select id="quality"><option value="fresh">พร้อม</option><option value="stale">ข้อมูลเก่า</option><option value="missing">ข้อมูลหาย</option></select><p id="warning" role="status"></p><p>ทดสอบการแสดงข้อความเท่านั้น ไม่ตรวจจับโค้งจริง ไม่คำนวณความเร็วปลอดภัย ไม่สั่งรถ</p></section></main>
+<script>function validateLink(raw){
+ if(typeof raw!=="string"||raw.length>2048||/[\u0000-\u0020\u007f\\]/.test(raw.trim()))return null;
+ const m=/^https:\/\/([a-z0-9.]+)(\/[^?#]*)?(?:\?[^#]*)?(?:#.*)?$/i.exec(raw.trim());
+ if(!m)return null;
+ const h=m[1].toLowerCase(),p=m[2]||"/";
+ if(h==="maps.app.goo.gl"&&p.length>1||h==="goo.gl"&&p.startsWith("/maps/"))return "short_unresolved";
+ if(["google.com","www.google.com","maps.google.com","www.google.co.th","maps.google.co.th"].includes(h)&&(p==="/maps"||p.startsWith("/maps/")||h.startsWith("maps.google.")))return "full_unverified";
+ return null;
+}
+function makeDestination(link,label){
+ const type=validateLink(link);
+ if(!type||typeof label!=="string"||!label.trim()||label.trim().length>120||/[\u0000-\u001f\u007f]/.test(label))return null;
+ return {schema:"v31-destination-preview",link:link.trim(),label:label.trim(),link_status:type};
+}
+function readDestination(x){
+ if(!x||typeof x!=="object"||x.schema!=="v31-destination-preview")return null;
+ const d=makeDestination(x.link,x.label);
+ return d&&x.link_status===d.link_status?d:null;
+}
+function advisory(s){
+ if(!s||s.fixture!==true||s.quality!=="fresh"||!["curve","straight"].includes(s.road))return {state:"unavailable",text:"ข้อมูลไม่พร้อม — ไม่สามารถประเมินทางโค้งได้"};
+ if(s.road==="curve")return {state:"warning",text:"ตัวอย่างแจ้งเตือน: มีโค้งข้างหน้า กรุณาชะลอความเร็วตามสภาพถนน"};
+ return {state:"none",text:"ไม่มีคำเตือนในสถานการณ์จำลองนี้ — ไม่ใช่การรับรองว่าถนนปลอดภัย"};
+}
+const $=id=>document.getElementById(id);
+let prepared=null;
+function clear(){prepared=null;$("json").value="";$("status").textContent="";$("download").disabled=true}
+$("link").oninput=clear;$("label").oninput=clear;
+$("prepare").onclick=()=>{prepared=makeDestination($("link").value,$("label").value);$("json").value=prepared?JSON.stringify(prepared,null,2):"";$("download").disabled=!prepared;$("status").textContent=prepared?"พร้อมส่งเป็นไฟล์ทดสอบ — ยังไม่ได้ตรวจสอบตำแหน่งจริง":"กรุณาใส่ลิงก์ Google Maps ที่รองรับและชื่อปลายทาง"};
+$("download").onclick=()=>{if(!prepared)return;const a=document.createElement("a");const u=URL.createObjectURL(new Blob([JSON.stringify(prepared,null,2)],{type:"application/json"}));a.href=u;a.download="destination-v31.json";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000)};
+$("incoming").onchange=async()=>{const f=$("incoming").files[0];$("received").textContent="";try{if(!f||f.size>8192)throw Error();const d=readDestination(JSON.parse(await f.text()));if(!d)throw Error();$("received").textContent="ได้รับข้อมูล: "+d.label+" ("+d.link_status+") — ยังไม่ใช่เส้นทางนำทาง";}catch{$("received").textContent="ไม่สามารถอ่านไฟล์ปลายทางได้"}};
+function render(){$("warning").textContent=advisory({fixture:true,road:$("road").value,quality:$("quality").value}).text}
+$("road").onchange=render;$("quality").onchange=render;render();
+</script></body></html>
