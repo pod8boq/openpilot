@@ -2,6 +2,7 @@
 import argparse
 import json
 import math
+from statistics import median
 from pathlib import Path
 from collections import Counter
 
@@ -9,7 +10,7 @@ def stats(values):
   values = sorted(v for v in values if math.isfinite(v))
   if not values:
     return {"n": 0}
-  return {"n": len(values), "min": values[0], "median": values[len(values)//2],
+  return {"n": len(values), "min": values[0], "median": median(values),
           "p95": values[math.ceil(.95*len(values))-1], "max": values[-1]}
 
 def summarize(events):
@@ -43,8 +44,8 @@ def summarize(events):
         accel.append(a)
       if s.cruiseState.enabled:
         counts["acc_enabled_samples"] += 1
-        q = float(s.vCruise)
-        if math.isfinite(q) and 0 <= q < 70:
+        q = float(s.cruiseState.speed)
+        if math.isfinite(q) and q >= 0:
           set_speeds.append(q * 3.6)
       for name in ("stockAeb", "stockFcw", "accFaulted", "steeringPressed"):
         if getattr(s, name):
