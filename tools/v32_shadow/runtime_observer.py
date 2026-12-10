@@ -7,6 +7,7 @@ import json
 import math
 import time
 from pathlib import Path
+from vision_evidence import path_evidence
 
 SERVICES = ('deviceState', 'carState', 'modelV2', 'gpsLocation', 'gpsLocationExternal')
 
@@ -63,7 +64,8 @@ def capture(output, seconds):
                     m = sm['modelV2']
                     x,y = list(m.position.x),list(m.position.y)
                     row['vision'] = {'mono_s':sm.logMonoTime['modelV2']/1e9,'frame_id':int(m.frameId),
-                                     'path_available':len(x)==len(y) and len(x)>=3 and all(math.isfinite(v) for v in x+y)}
+                                     'path_available':len(x)==len(y) and len(x)>=3 and all(math.isfinite(v) for v in x+y),
+                                     'geometry_evidence':path_evidence(x,y)}
                 for name in ('gpsLocationExternal','gpsLocation'):
                     if fresh(name,2) and sm[name].hasFix:
                         row['gps'] = {'source':name,'accuracy_m':finite(sm[name].horizontalAccuracy)}
