@@ -15,6 +15,11 @@ def review(event):
         return result
     def finish(reason, status="SKIPPED"):
         return dict(result, status=status, reason=reason)
+    # Recorded network state only; no network requests from this offline tool.
+    if event.get("internet_state") == "disconnected":
+        return finish("INTERNET_DISCONNECTED")
+    if event.get("fetch_status") == "timeout":
+        return finish("MAP_API_TIMEOUT")
     if event.get("fetch_status") != "ok":
         return finish("MAP_UNAVAILABLE_OR_DELAYED")
     if not isinstance(event.get("route_revision"), str) or not event["route_revision"].strip():
@@ -42,7 +47,10 @@ def selftest():
     cases = [({}, "REVIEW_MATCH_REPORTED", "RECORDED_PROVIDER_MATCH_ONLY"),
              ({"trigger": "rerouting"}, "REVIEW_MATCH_REPORTED", "RECORDED_PROVIDER_MATCH_ONLY"),
              ({"trigger": "other"}, "SKIPPED", "NO_TRIGGER"),
-             ({"fetch_status": "timeout"}, "SKIPPED", "MAP_UNAVAILABLE_OR_DELAYED"),
+             ({"fetch_status": "timeout"}, "SKIPPED", "MAP_API_TIMEOUT"),
+             ({"internet_state": "disconnected"}, "SKIPPED", "INTERNET_DISCONNECTED"),
+             ({"internet_state": "connected"}, "REVIEW_MATCH_REPORTED", "RECORDED_PROVIDER_MATCH_ONLY"),
+             ({"internet_state": "unknown", "fetch_status": "timeout"}, "SKIPPED", "MAP_API_TIMEOUT"),
              ({"fetch_status": "error"}, "SKIPPED", "MAP_UNAVAILABLE_OR_DELAYED"),
              ({"route_revision": None}, "SKIPPED", "MISSING_ROUTE_REVISION"),
              ({"route_revision": "r2"}, "SKIPPED", "REVISION_MISMATCH"),
