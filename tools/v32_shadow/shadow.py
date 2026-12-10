@@ -5,85 +5,52 @@ import math
 import struct
 import wave
 from pathlib import Path
-from collections import deque
 
 BASE = "71c2e073101f2d6b172cb0f905bf42894df0ff51"
-MEMORY_SECONDS = 60
-MIN_SPEED_KPH = 30
 
 class Observer:
+    """Observe deceleration episodes in recorded data, never command a vehicle."""
     def __init__(self):
         self.reset()
 
     def reset(self):
         self.last = None
-        self.start = None
-        self.set_speed = None
-        self.ready = False
-        self.stopped = False
-        self.hard = False
-        self.history = deque()
+        self.previous_target = None
         self.snapshot = None
-
-    def snapshot_history(self):
-        # Export at roughly 1 Hz for review, plus the last observed sample.
-        selected = []
-        for sample in self.history:
-            if not selected or sample[0] - selected[-1][0] >= 1:
-                selected.append(sample)
-        if self.history and selected[-1] != self.history[-1]:
-            selected.append(self.history[-1])
-        return [{"mono_s": t, "speed_kph": v, "set_kph": target}
-                for t, v, target in selected]
+        self.decelerating = False
+        self.stopped = False
 
     def step(self, t, speed, accel, acc, target, valid=True, pedal=False):
         if not valid or not all(math.isfinite(v) for v in (t, speed, accel, target)) or speed < -0.5:
             self.reset()
             return ["DATA_INVALID"]
         events = []
-        self.snapshot = None
         if self.last is not None and (t <= self.last or t - self.last > 0.5):
             self.reset()
-            events.append("HISTORY_RESET_GAP")
+            events.append("DATA_GAP")
         self.last = t
-        if not acc or pedal or not 0 < target <= 200:
-            if self.start is not None:
-                events.append("HISTORY_RESET")
-            self.start = self.set_speed = None
-            self.ready = self.stopped = self.hard = False
-            self.history.clear()
-            return events
-        if self.start is None or abs(target - self.set_speed) > 0.5:
-            if self.start is not None:
-                events.append("SET_SPEED_CHANGED")
-            self.start, self.set_speed = t, target
-            self.ready = False
-            self.history.clear()
-        if speed > MIN_SPEED_KPH / 3.6:
-            self.history.append((t, speed * 3.6, target))
-            # Keep one boundary sample for continuity across the 60s window.
-            while len(self.history) > 1 and self.history[1][0] <= t - MEMORY_SECONDS:
-                self.history.popleft()
-            if not self.ready and t - self.history[0][0] >= MEMORY_SECONDS:
-                self.ready = True
-                self.snapshot = self.snapshot_history()
-                events.append("MEMORY_READY")
-        else:
-            if self.ready:
-                self.snapshot = self.snapshot_history()
-                events.append("MEMORY_PAUSED_LOW_SPEED")
-            self.history.clear()
-            self.ready = False
-        if accel <= -2.0 and not self.hard:
-            events.append("DECEL_REVIEW")
-            self.hard = True
-        elif accel > -1.5:
-            self.hard = False
+        current_target = target if acc and not pedal and 0 < target <= 200 else None
+        if accel <= -0.5 and not self.decelerating:
+            self.decelerating = True
+            # Latest observed ACC set speed immediately before onset; no 60s history.
+            # If not available, preserve the missing value rather than invent a target.
+            self.snapshot = {
+                "onset_mono_s": t,
+                "onset_actual_speed_kph": max(0.0, speed * 3.6),
+                "pre_onset_acc_set_kph": self.previous_target,
+                "current_acc_set_kph": current_target,
+                "pedal_at_onset": bool(pedal),
+            }
+            events.append("DECEL_ONSET_REVIEW")
+        elif self.decelerating and accel > -0.2:
+            self.decelerating = False
+            events.append("DECEL_END_REVIEW")
         if speed <= 0.2:
             self.stopped = True
         elif speed >= 1.0 and self.stopped:
             self.stopped = False
             events.append("LAUNCH_REVIEW")
+        self.previous_target = current_target
         return events
 
 def tone(path):
@@ -100,32 +67,22 @@ def tone(path):
 
 def selftest():
     o = Observer()
-    # Exactly 30 and below must not accumulate memory.
-    for i in range(601):
-        assert "MEMORY_READY" not in o.step(i/10, 30/3.6, 0, True, 100)
-    assert not o.history and not o.ready
-    # 60 continuous seconds strictly above 30 km/h.
-    for i in range(600):
-        assert "MEMORY_READY" not in o.step(60.1+i/10, 31/3.6, 0, True, 100)
-    assert "MEMORY_READY" in o.step(120.100001, 31/3.6, 0, True, 100)
-    assert o.ready and len(o.snapshot) >= 60
-    assert "MEMORY_READY" not in o.step(120.2, 31/3.6, 0, True, 100)
-    assert "MEMORY_PAUSED_LOW_SPEED" in o.step(120.3, 30/3.6, 0, True, 100)
-    assert not o.ready and not o.history and o.snapshot
-    assert "MEMORY_READY" not in o.step(120.4, 40/3.6, 0, True, 100)
-    assert "SET_SPEED_CHANGED" in o.step(120.5, 40/3.6, 0, True, 80)
-    assert not o.ready and len(o.history) == 1
-    assert "HISTORY_RESET_GAP" in o.step(121.5, 40/3.6, 0, True, 80)
-    assert not o.ready and len(o.history) == 1
-    assert "HISTORY_RESET" in o.step(121.6, 40/3.6, 0, True, 80, pedal=True)
-    assert not o.history and o.start is None
-    assert o.step(121.7, 1, 0, True, 80, valid=False) == ["DATA_INVALID"]
-    assert o.last is None and not o.history
+    assert o.step(0, 20, 0, True, 100) == []
+    assert "DECEL_ONSET_REVIEW" in o.step(.1, 19.8, -.6, True, 100)
+    assert o.snapshot["pre_onset_acc_set_kph"] == 100
+    assert abs(o.snapshot["onset_actual_speed_kph"] - 71.28) < 1e-6
+    assert "DECEL_ONSET_REVIEW" not in o.step(.2, 19, -1, True, 80)
+    assert o.snapshot["pre_onset_acc_set_kph"] == 100
+    assert "DECEL_END_REVIEW" in o.step(.3, 19, 0, True, 80)
+    assert "DECEL_ONSET_REVIEW" in o.step(.4, 18, -.8, False, 0, pedal=True)
+    assert o.snapshot["pre_onset_acc_set_kph"] == 80
+    assert "DATA_GAP" in o.step(2, 15, -.8, True, 90)
+    assert o.snapshot["pre_onset_acc_set_kph"] is None
+    assert o.step(2.1, 1, 0, True, 80, valid=False) == ["DATA_INVALID"]
+    assert o.snapshot is None
     o.step(0, 0, 0, True, 100)
     assert "LAUNCH_REVIEW" in o.step(.1, 1.1, 1, True, 100)
-    assert "DECEL_REVIEW" in o.step(.2, 1.1, -2.1, True, 100)
-    assert "DECEL_REVIEW" not in o.step(.3, 1, -2.2, True, 100)
-    print("PASS: 60s memory, strict >30 km/h, low-speed pause, snapshot, target change, gap, pedal, invalid data, launch, decel")
+    print("PASS: observed ACC onset snapshot and event checks")
 
 def replay(paths, output):
     from openpilot.tools.lib.logreader import LogReader
@@ -156,11 +113,9 @@ def replay(paths, output):
                     row = {"mode": "OFFLINE_REVIEW", "event": e,
                            "mono_s": t, "speed_kph": float(c.vEgo)*3.6,
                            "accel_mps2": float(c.aEgo), "acc": bool(c.cruiseState.enabled),
-                           "set_kph": target, "memory_ready": o.ready}
-                    if e in ("MEMORY_READY", "MEMORY_PAUSED_LOW_SPEED"):
-                        row["history_seconds"] = MEMORY_SECONDS
-                        row["history_min_speed_kph"] = MIN_SPEED_KPH
-                        row["history"] = o.snapshot
+                           "set_kph": target}
+                    if e in ("DECEL_ONSET_REVIEW", "DECEL_END_REVIEW"):
+                        row["onset_snapshot"] = o.snapshot
                     # Invalid values are not exported as JSON NaN.
                     row = {k: (None if isinstance(v, float) and not math.isfinite(v) else v) for k,v in row.items()}
                     out.write(json.dumps(row, allow_nan=False)+"\n")
