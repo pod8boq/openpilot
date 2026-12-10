@@ -57,6 +57,9 @@ class Timeline:
                 self.episode=None
             events=self.observer.step(t,data["speed_kph"]/3.6,data["accel_mps2"],data["acc_enabled"],
                                      data["acc_set_kph"],True,data["brake_pressed"] or data["gas_pressed"])
+            if self.episode and "DECEL_ONSET_REVIEW" not in events:
+                self.episode["min_speed_kph"]=min(self.episode["min_speed_kph"],data["speed_kph"])
+                self.episode["min_accel_mps2"]=min(self.episode["min_accel_mps2"],data["accel_mps2"])
             for e in events:
                 if e=="DECEL_ONSET_REVIEW":
                     if self.episode:
