@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 from shadow import Observer
 from curve_pair_review import audit
+from vision_evidence import path_evidence
 
 TOPICS = ("deviceState", "carState", "modelV2", "gpsLocation", "gpsLocationExternal",
           "navRouteDEPRECATED", "navInstructionDEPRECATED")
@@ -32,11 +33,16 @@ def replay(root, route, annotations=None):
     prior_segment = None
     camera_path_samples = gps_fixes = 0
     speed_min = speed_max = None
+    geometry_count = 0
+    geometry_with_speed = 0
+    latest_car = None
+    geometry_examples = []
     for segment, path in paths:
         if prior_segment is not None and segment != prior_segment + 1:
             gaps.append([prior_segment, segment])
             observer.reset()
         prior_segment = segment
+        latest_car = None
         print("Replay", segment, flush=True)
         try:
             for msg in LogReader.from_bytes(path.read_bytes()):
@@ -47,6 +53,7 @@ def replay(root, route, annotations=None):
                 if not msg.valid:
                     if kind == "carState":
                         observer.reset()
+                        latest_car = None
                     continue
                 data = getattr(msg, kind)
                 if kind == "carState":
@@ -56,8 +63,10 @@ def replay(root, route, annotations=None):
                               all(valid_number(x) for x in (speed, accel, target)) and speed >= 0)
                     if not ok:
                         observer.reset()
+                        latest_car = None
                         continue
                     kph = speed * 3.6
+                    latest_car = (msg.logMonoTime / 1e9, kph, accel)
                     speed_min = kph if speed_min is None else min(speed_min, kph)
                     speed_max = kph if speed_max is None else max(speed_max, kph)
                     for event in observer.step(msg.logMonoTime / 1e9, speed, accel,
@@ -70,6 +79,17 @@ def replay(root, route, annotations=None):
                     x, y = list(data.position.x), list(data.position.y)
                     if len(x) == len(y) and len(x) >= 3 and all(valid_number(v) for v in x+y):
                         camera_path_samples += 1
+                        evidence = path_evidence(x,y)
+                        if evidence is not None:
+                            geometry_count += 1
+                            t = msg.logMonoTime / 1e9
+                            car = latest_car if latest_car and 0 <= t-latest_car[0] <= .2 else None
+                            if car is not None:
+                                geometry_with_speed += 1
+                            if len(geometry_examples) < 30:
+                                geometry_examples.append(dict(evidence, segment=segment, mono_s=t,
+                                    speed_kph=car[1] if car else None, accel_mps2=car[2] if car else None,
+                                    motion_age_s=t-car[0] if car else None))
                 elif kind in ("gpsLocation", "gpsLocationExternal"):
                     if data.hasFix and valid_number(data.horizontalAccuracy):
                         gps_fixes += 1
@@ -87,6 +107,8 @@ def replay(root, route, annotations=None):
             "segment_errors":errors,"segment_gaps":gaps,
             "messages":dict(counts),"valid_messages":dict(valid_counts),
             "camera_path_samples":camera_path_samples,"gps_fix_messages":gps_fixes,
+            "geometry_samples":geometry_count,"geometry_with_fresh_motion":geometry_with_speed,
+            "geometry_examples":geometry_examples,
             "network_types":dict(net),"internet_reachability":"NOT_TESTED",
             "actual_speed_range_kph":[speed_min,speed_max],
             "observer_events":dict(events),"decel_onset_examples":onset_examples,
@@ -110,7 +132,7 @@ def main():
     result=replay(a.root,a.route,a.annotations)
     with a.output.open("x",encoding="utf-8") as f:
         json.dump(result,f,indent=2,allow_nan=False)
-    print(json.dumps({k:v for k,v in result.items() if k not in ("decel_onset_examples","map_camera_report")},indent=2))
+    print(json.dumps({k:v for k,v in result.items() if k not in ("decel_onset_examples","map_camera_report","geometry_examples")},indent=2))
     print("REPORT:",a.output)
 
 if __name__=="__main__":
