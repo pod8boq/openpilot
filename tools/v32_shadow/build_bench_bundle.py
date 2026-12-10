@@ -12,7 +12,7 @@ import tarfile
 import tempfile
 
 BASE = "71c2e073101f2d6b172cb0f905bf42894df0ff51"
-TARGET = "867641d112dca299785e1a3db08a66493a8138c8"
+TARGET = "d5a020aa17d04e04ee3eedcb0215a82a5f0aef35"
 
 def git(repo, *args):
     return subprocess.check_output(["git", "-C", str(repo), *args])
@@ -37,6 +37,10 @@ def main():
     scripts = [f for f in files if f.endswith(".py")]
     for f in scripts:
         compile(git(repo, "show", TARGET+":"+f), f, "exec")
+    required = {"tools/v32_shadow/runtime_observer.py", "tools/v32_shadow/replay_report.py", "tools/v32_shadow/shadow.py", "tools/v32_shadow/google_routes_check.py"}
+    if not required.issubset(scripts):
+        raise SystemExit("STOP: required V3.2 research modules missing")
+    print("SOURCE REVISION:", TARGET, flush=True)
     print("PYTHON SYNTAX PASS:", len(scripts), flush=True)
     fd, temp = tempfile.mkstemp(prefix=".v32-build-", dir=out.parent)
     os.close(fd)
@@ -53,7 +57,7 @@ def main():
             f.write(digest+"  "+out.name+"\n")
         print("BENCH PACKAGE COMPLETE:", out)
         print("SHA256:", digest)
-        print("NOT A FLASH IMAGE; live integration not included")
+        print("NOT A FLASH IMAGE; isolated bench observer only; no automatic onroad integration")
     finally:
         os.unlink(temp)
 
