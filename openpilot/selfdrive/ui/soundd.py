@@ -34,8 +34,8 @@ if HARDWARE.get_device_type() == "tizi":
 AudibleAlert = log.SelfdriveState.AudibleAlert
 CRITICAL_MAX = -1 # internal sound key, not an AudibleAlert
 
-# V4.0 draft: disabled until hardware audio priority and detection validation.
-V4_CUTIN_ENABLED = False
+# V4.0 enabled candidate; not a validated production release.
+V4_CUTIN_ENABLED = True
 V4_LEFT, V4_RIGHT = -2, -3
 V4_SOUNDS = (V4_LEFT, V4_RIGHT)
 
