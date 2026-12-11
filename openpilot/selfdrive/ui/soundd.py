@@ -34,6 +34,11 @@ if HARDWARE.get_device_type() == "tizi":
 AudibleAlert = log.SelfdriveState.AudibleAlert
 CRITICAL_MAX = -1 # internal sound key, not an AudibleAlert
 
+# V4.0 draft: disabled until hardware audio priority and detection validation.
+V4_CUTIN_ENABLED = False
+V4_LEFT, V4_RIGHT = -2, -3
+V4_SOUNDS = (V4_LEFT, V4_RIGHT)
+
 
 sound_list: dict[int, tuple[str, int | None, float]] = {
   # AudibleAlert, file name, play count (none for infinite)
@@ -78,6 +83,24 @@ class Soundd:
     self.pending_stop = False
 
     self.spl_filter_weighted = FirstOrderFilter(0, 2.5, FILTER_DT, initialized=False)
+    self.v4_gate = None
+    if V4_CUTIN_ENABLED:
+      try:
+        from openpilot.selfdrive.ui.cutin_advisory import Gate, candidate
+        tones = {}
+        t = np.arange(int(SAMPLE_RATE * .12), dtype=np.float64) / SAMPLE_RATE
+        envelope = np.clip(np.minimum(t/.012, (.12-t)/.012), 0., 1.)
+        def note(hz):
+          return (.25 * envelope * np.sin(2 * np.pi * hz * t)).astype(np.float32)
+        pause = np.zeros(int(SAMPLE_RATE * .06), dtype=np.float32)
+        tones[V4_LEFT] = np.concatenate((note(440), pause, note(660)))
+        tones[V4_RIGHT] = np.concatenate((note(660), pause, note(440)))
+        self.loaded_sounds.update(tones)
+        sound_list.update({key: ('', 1, MAX_VOLUME) for key in tones})
+        self.v4_candidate = candidate
+        self.v4_gate = Gate()
+      except Exception:
+        self.v4_gate = None
 
   def load_sounds(self):
     self.loaded_sounds: dict[int, np.ndarray] = {}
@@ -156,6 +179,42 @@ class Soundd:
       self.update_alert(AudibleAlert.none)
       self.selfdrive_timeout_alert = False
 
+  def _v4_cancel(self):
+    if self.current_alert in V4_SOUNDS:
+      self.current_alert = AudibleAlert.none
+      self.current_sound = AudibleAlert.none
+      self.current_sound_frame = 0
+      self.pending_stop = False
+
+  def _v4_advisory(self, sm):
+    if self.v4_gate is None:
+      return
+    try:
+      now = time.monotonic()
+      fresh = all(sm.seen[k] and sm.valid[k] and 0 <= now-sm.recv_time[k] <= age
+                  for k, age in (('selfdriveState', .3), ('modelV2', .3),
+                                 ('carState', .2), ('deviceState', 1.5)))
+      ss = sm['selfdriveState']
+      cs = sm['carState']
+      m = sm['modelV2']
+      permitted = (fresh and sm['deviceState'].started and cs.canValid and not cs.canTimeout
+                   and math.isfinite(cs.vEgo) and cs.vEgo >= 5
+                   and ss.alertSound.raw == AudibleAlert.none and ss.alertStatus.raw == 0
+                   and ss.alertSize.raw == 0 and not self.selfdrive_timeout_alert
+                   and self.current_alert in (AudibleAlert.none, *V4_SOUNDS)
+                   and m.frameAge <= 2 and math.isfinite(m.frameDropPerc) and m.frameDropPerc <= 10)
+      if not permitted:
+        self.v4_gate.reset()
+        self._v4_cancel()
+        return
+      if sm.updated['modelV2']:
+        side = self.v4_gate.update(now, int(m.frameId), self.v4_candidate(m), True)
+        if side and self.current_alert == AudibleAlert.none:
+          self.update_alert(V4_LEFT if side == 'left' else V4_RIGHT)
+    except Exception:
+      self._v4_cancel()
+      self.v4_gate = None
+
   def calculate_volume(self, weighted_db):
     volume = ((weighted_db - AMBIENT_DB) / DB_SCALE) * (MAX_VOLUME - MIN_VOLUME) + MIN_VOLUME
     return math.pow(VOLUME_BASE, (np.clip(volume, MIN_VOLUME, MAX_VOLUME) - 1))
@@ -172,7 +231,10 @@ class Soundd:
     import sounddevice as sd
     micd.patch_sounddevice(sd)
 
-    sm = messaging.SubMaster(['selfdriveState', 'soundPressure'])
+    topics = ['selfdriveState', 'soundPressure']
+    if self.v4_gate is not None:
+      topics += ['modelV2', 'carState', 'deviceState']
+    sm = messaging.SubMaster(topics)
 
     with self.get_stream(sd) as stream:
       rk = Ratekeeper(20)
@@ -188,6 +250,8 @@ class Soundd:
             self.current_volume = self.calculate_volume(float(self.spl_filter_weighted.x))
 
         self.get_audible_alert(sm)
+        if self.v4_gate is not None:
+          self._v4_advisory(sm)
 
         if self.current_alert in (AudibleAlert.warningSoft, AudibleAlert.warningImmediate):
           elapsed = time.monotonic() - self.ramp_start_time
