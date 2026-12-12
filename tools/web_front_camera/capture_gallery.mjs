@@ -17,9 +17,9 @@ export function photoFilename(photo) {
 export function mountCaptureGallery(root,{capturePhoto}) {
   const doc=root.ownerDocument, section=doc.createElement("section");
   section.style.cssText="display:grid;gap:12px;color:inherit;font:inherit";
-  section.innerHTML='<button type="button" data-capture style="padding:14px;border:0;border-radius:12px;background:#2878d9;color:white;font-weight:bold">Capture Image</button><div role="status" aria-live="polite" data-status></div><div style="display:flex;justify-content:space-between;align-items:center"><strong>Captured Photos</strong><span data-count>0 photos</span></div><div data-list style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px"></div>';
+  section.innerHTML='<button type="button" data-capture style="padding:14px;border:0;border-radius:12px;background:#2878d9;color:white;font-weight:bold">Capture Image</button><div role="status" aria-live="polite" data-status></div><div style="display:flex;justify-content:space-between;align-items:center"><strong>Captured Photos</strong><div style="display:flex;gap:10px;align-items:center"><span data-count>0 photos</span><button type="button" data-clear disabled>Clear</button></div></div><div data-list style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px"></div>';
   root.append(section);
-  const q=s=>section.querySelector(s), capture=q("[data-capture]"), status=q("[data-status]"), list=q("[data-list]");
+  const q=s=>section.querySelector(s), capture=q("[data-capture]"), status=q("[data-status]"), list=q("[data-list]"), clear=q("[data-clear]");
   let items=[], seq=0, controller=null, disposed=false;
   const urls=new Set();
   function addCard(photo) {
@@ -33,7 +33,7 @@ export function mountCaptureGallery(root,{capturePhoto}) {
   }
   async function requestCapture() {
     if (disposed || controller) return;
-    const c=new AbortController();controller=c;capture.disabled=true;status.textContent="Capturing…";
+    const c=new AbortController();controller=c;capture.disabled=true;clear.disabled=true;status.textContent="Capturing…";
     try {
       const frame=await capturePhoto({signal:c.signal});
       if (disposed||c.signal.aborted) return;
@@ -41,8 +41,14 @@ export function mountCaptureGallery(root,{capturePhoto}) {
       addCard(next[0]);items=next;
       q("[data-count]").textContent=items.length+" photos";status.textContent="Photo captured";
     } catch(e) { if(!disposed&&!c.signal.aborted)status.textContent="Capture failed — please retry"; }
-    finally {controller=null;if(!disposed)capture.disabled=false;}
+    finally {controller=null;if(!disposed){capture.disabled=false;clear.disabled=items.length===0;}}
   }
+  function clearPhotos() {
+    if(disposed||controller||!items.length)return false;
+    for(const u of urls)URL.revokeObjectURL(u);
+    urls.clear();items=[];list.replaceChildren();q("[data-count]").textContent="0 photos";clear.disabled=true;status.textContent="Gallery cleared";return true;
+  }
+  clear.addEventListener("click",clearPhotos);
   capture.addEventListener("click",requestCapture);
-  return {capture:requestCapture,count:()=>items.length,destroy(){disposed=true;controller?.abort();for(const u of urls)URL.revokeObjectURL(u);urls.clear();items=[];section.remove();}};
+  return {capture:requestCapture,clear:clearPhotos,count:()=>items.length,destroy(){disposed=true;controller?.abort();for(const u of urls)URL.revokeObjectURL(u);urls.clear();items=[];section.remove();}};
 }
