@@ -1,8 +1,8 @@
 """V4.1 experimental visual advisory; no IPC writes or persistent state."""
 import math
 
-# Keep the new overlay inactive until UI and native-alert regression tests pass.
-V41_VISUAL_ENABLED = False
+# Enabled in the isolated V4.1 engineering release candidate; hardware UI validation pending.
+V41_VISUAL_ENABLED = True
 DISPLAY_SECONDS = 2.0
 
 class VisualState:
